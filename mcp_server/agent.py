@@ -21,11 +21,20 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
+import sys
 from typing import Optional
 
 # Import the MCP tools
 from mcp_server.tools import execute_tool, list_tools, TOOL_MAP
+
+# Pure-Python LLM client — NO Node.js, NO z-ai CLI subprocess.
+# Falls back to MCP templates if the LLM is unavailable.
+try:
+    from mcp_server.llm_client import call_llm as _call_zai_llm, is_available as _llm_available
+except Exception as _e:  # pragma: no cover — defensive
+    print(f"[agent] Could not import pure-Python llm_client: {_e}", file=sys.stderr)
+    _call_zai_llm = None
+    _llm_available = lambda: False  # noqa: E731
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -65,36 +74,22 @@ Respond with JSON:
 """
 
 
-_NODE_SCRIPT = r"""
-const ZAI = require('z-ai-web-dev-sdk').default;
-async function main() {
-  try {
-    const zai = await ZAI.create();
-    const resp = await zai.chat.completions.create({
-      messages: [
-        { role: 'system', content: process.env.OBML_SYS },
-        { role: 'user', content: process.env.OBML_USR }
-      ],
-      temperature: 0.3,
-      max_tokens: 2000,
-    });
-    console.log(resp.choices[0]?.message?.content || '');
-  } catch (e) {
-    console.error('ERR:' + e.message);
-    process.exit(1);
-  }
-}
-main();
-"""
+_NODE_SCRIPT = ""  # DEPRECATED — kept as empty string for backward compat.
+                    # The LLM is now called via pure-Python httpx in
+                    # mcp_server/llm_client.py. No Node.js required.
 
 
 def call_llm(user_message: str, error: str = "", context: str = "") -> dict:
-    """Call the LLM. 3-layer fallback:
-    1. z-ai CLI (if available)
-    2. Direct HTTP to z-ai API (if ZAI_API_KEY is set)
-    3. MCP tool templates (always works)
+    """Call the LLM with a 2-layer fallback:
 
-    The LLM generates DYNAMIC code — not templates.
+    Layer 1 (preferred): Pure-Python httpx client (mcp_server.llm_client)
+        → POST {baseUrl}/chat/completions with the same headers/body the
+          Node SDK sends. NO Node.js. NO subprocess. NO `z-ai` CLI.
+
+    Layer 2 (always works): MCP template engine (_mcp_fallback)
+        → Intent detection + code-template composition.
+
+    The LLM (when available) generates DYNAMIC code — not templates.
     """
     prompt = f"User request: {user_message}"
     if context:
@@ -103,20 +98,64 @@ def call_llm(user_message: str, error: str = "", context: str = "") -> dict:
         prompt += f"\n\nERROR from last code execution:\n{error[:800]}"
         prompt += "\n\nAnalyze the error and output ONLY the corrected code as JSON."
 
-    # Layer 1: z-ai CLI
-    try:
-        r = subprocess.run(["z-ai", "chat", "--prompt", prompt, "--system", _SYSTEM_PROMPT],
-                           capture_output=True, text=True, timeout=25)
-        if r.returncode == 0 and r.stdout:
-            text = r.stdout.strip()
-            s, e = text.find("{"), text.rfind("}") + 1
-            if s != -1 and e > s:
-                return json.loads(text[s:e])
-    except Exception:
-        pass
+    # ── Layer 1: pure-Python httpx call to the z-ai API ──────────────
+    if _call_zai_llm is not None and _llm_available():
+        try:
+            text = _call_zai_llm(_SYSTEM_PROMPT, prompt,
+                                 temperature=0.3, max_tokens=2000,
+                                 timeout=float(os.getenv("ZAI_TIMEOUT", "60")))
+            if text:
+                # The LLM was asked to respond with JSON; try to parse.
+                # 1) Direct json.loads
+                try:
+                    parsed = json.loads(text)
+                    if isinstance(parsed, dict) and ("code" in parsed or "explanation" in parsed):
+                        return _normalize_llm_result(parsed)
+                except Exception:
+                    pass
+                # 2) Extract first {...} substring and parse that
+                s = text.find("{")
+                e = text.rfind("}")
+                if s != -1 and e > s:
+                    try:
+                        parsed = json.loads(text[s:e + 1])
+                        if isinstance(parsed, dict):
+                            return _normalize_llm_result(parsed)
+                    except Exception:
+                        pass
+                # 3) LLM returned plain text (no JSON wrapper).
+                #    Treat the whole thing as code + a generic explanation.
+                #    Strip markdown code fences if present (```python\n...\n```)
+                stripped = text.strip()
+                if stripped.startswith("```"):
+                    # Remove opening fence (with optional language tag)
+                    first_nl = stripped.find("\n")
+                    if first_nl != -1:
+                        stripped = stripped[first_nl + 1:]
+                    # Remove closing fence
+                    if stripped.rstrip().endswith("```"):
+                        stripped = stripped.rstrip()[:-3]
+                return {
+                    "code": stripped.strip(),
+                    "explanation": "Generated by LLM (raw text — no JSON wrapper).",
+                    "action": "write_and_run",
+                    "cell_type": "code",
+                }
+        except Exception as e:
+            print(f"[agent] pure-Python LLM call failed: {e}", file=sys.stderr)
 
-    # Layer 2: MCP tool fallback (templates — always works)
+    # ── Layer 2: MCP template fallback (always works) ────────────────
     return _mcp_fallback(user_message, error)
+
+
+def _normalize_llm_result(d: dict) -> dict:
+    """Ensure the LLM-returned dict has all the fields the agent loop expects."""
+    return {
+        "code":        (d.get("code") or "").strip(),
+        "explanation": d.get("explanation") or "",
+        "action":      d.get("action") or "write_and_run",
+        "cell_type":   d.get("cell_type") or "code",
+    }
 
 
 def _mcp_fallback(message: str, error: str = "") -> dict:
