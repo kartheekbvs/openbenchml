@@ -22,7 +22,7 @@
 # =============================================================================
 
 services:
-  # ─── Web service: OpenBenchML FastAPI app ────────────────────────────────
+  # ─── Web service: OpenBenchML FastAPI app ──────────────────────────────────
   - type: web
     name: openbenchml
     runtime: python
@@ -34,11 +34,11 @@ services:
     autoDeploy: true
 
     envVars:
-      # ── Python runtime ─────────────────────────────────────────────────
+      # ── Python runtime ───────────────────────────────────────────────
       - key: PYTHON_VERSION
         value: "3.11.7"
 
-      # ── Database: Supabase Postgres via connection pooler ──────────────
+      # ── Database: Supabase Postgres via connection pooler ──────────
       # USE_SQLITE=False so the app reads DATABASE_URL instead of the local
       # SQLite fallback.
       - key: USE_SQLITE
@@ -68,14 +68,14 @@ services:
       - key: DATABASE_URL
         value: ""             # filled in by startCommand wrapper if empty
 
-      # ── Redis (Render-managed, used for Celery + rate-limit) ────────────
+      # ── Redis (Render-managed, used for Celery + rate-limit) ────────
       - key: REDIS_URL
         fromService:
           name: openbenchml-redis
           type: redis
           property: connectionString
 
-      # ── Security — change these for production ─────────────────────────
+      # ── Security — change these for production ─────────────────────
       - key: SECRET_KEY
         generateValue: true   # Render will generate a random secret
       - key: DEBUG
@@ -93,7 +93,23 @@ services:
       - key: DOCKER_ENABLED
         value: "False"
 
-  # ─── Redis: for Celery workers + rate-limit cache ────────────────────────
+      # ── LLM backend (pure-Python httpx client — NO Node.js required) ─────
+      # The AI agent calls api.z.ai directly from Python. Set ZAI_API_KEY
+      # in the Render dashboard (sync: false so it's not checked into git).
+      # The base URL + default model are baked in below; override only
+      # if you want to switch models (e.g. glm-4.6 once you have balance).
+      - key: ZAI_BASE_URL
+        value: "https://api.z.ai/api/paas/v4"
+      - key: ZAI_MODEL
+        value: "glm-4.5-flash"          # free-tier model on api.z.ai
+      - key: ZAI_THINKING
+        value: "disabled"               # glm-4.5-flash reasons internally
+      - key: ZAI_TIMEOUT
+        value: "60"                     # seconds — glm-4.5-flash can be slow
+      - key: ZAI_API_KEY
+        sync: false                     # SECRET — paste in Render dashboard
+
+  # ─── Redis: for Celery workers + rate-limit cache ──────────────────────
   - type: redis
     name: openbenchml-redis
     region: oregon

@@ -1,4 +1,4 @@
-# ── Python ──────────────────────────────────────────
+# ── Python ────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 *$py.class
@@ -8,58 +8,64 @@ dist/
 build/
 *.egg
 
-# ── Virtual Environments ────────────────────────────
+# ── Virtual Environments ──────────────────────────────
 venv/
 env/
 .venv/
 
-# ── IDE ─────────────────────────────────────────────
+# ── IDE ───────────────────────────────────────────────
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 
-# ── Environment / Secrets ───────────────────────────
+# ── Environment / Secrets ─────────────────────────────
 .env
 .env.local
 .env.production
 
-# ── Database ────────────────────────────────────────
+# ── Database ───────────────────────────────────────────
 *.db
 *.sqlite
 *.sqlite3
 
-# ── Uploads & Data ──────────────────────────────────
+# ── Uploads & Data ─────────────────────────────────────
 uploads/
 datasets/*.npz
 datasets/*.joblib
 datasets/*.pkl
 
-# ── Logs ────────────────────────────────────────────
+# ── Logs ───────────────────────────────────────────────
 *.log
 logs/
 
-# ── OS ──────────────────────────────────────────────
+# ── OS ─────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
 
-# ── Docker overrides ────────────────────────────────
+# ── Docker overrides ───────────────────────────────────
 docker-compose.override.yml
 
-# ── Testing ─────────────────────────────────────────
+# ── Testing ─────────────────────────────────────────────
 .pytest_cache/
 .coverage
 htmlcov/
 
-# ── Node (frontend tooling) ─────────────────────────
+# ── Node (frontend tooling) ─────────────────────────────
 node_modules/
 
-# ── Alembic ─────────────────────────────────────────
+# ── Alembic ─────────────────────────────────────────────
 alembic/versions/__pycache__/
 
-# ── Agent workspace (not part of the project) ───────
+# ── Agent workspace (not part of the project) ────────
 skills/
 tool-results/
 worklog.md
 upload/
+
+# SQLite WAL/SHM sidecar files (never commit runtime DB state)
+openbenchml.db-shm
+openbenchml.db-wal
+*.db-shm
+*.db-wal

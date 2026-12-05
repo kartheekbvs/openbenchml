@@ -302,6 +302,70 @@ async def get_current_user_from_cookie(
     return user
 
 
+# ─── Guest Auto-Login (open-access mode) ──────────────────────────────────────
+
+GUEST_USERNAME = "guest"
+GUEST_EMAIL = "guest@openbenchml.local"
+
+
+def get_or_create_guest_user(db: Session) -> User:
+    """Return the shared demo/guest user, creating it on first use.
+
+    OpenBenchML runs in open-access mode: every visitor is automatically
+    logged in as this guest account, so no login page stands between a
+    new visitor and the app. Registered users who log in explicitly still
+    get their own account (their cookie simply overrides the guest).
+    """
+    user = db.query(User).filter(User.username == GUEST_USERNAME).first()
+    if user is not None:
+        return user
+
+    user = User(
+        username=GUEST_USERNAME,
+        email=GUEST_EMAIL,
+        password_hash=hash_password("guest-openbenchml"),
+        organization="OpenBenchML",
+        bio="Default guest account — auto-created for open-access mode.",
+        is_active=True,
+        is_admin=False,
+        is_verified=True,
+    )
+    db.add(user)
+    try:
+        db.commit()
+        db.refresh(user)
+    except Exception:
+        # Another request created it concurrently — reuse that row.
+        db.rollback()
+        user = db.query(User).filter(User.username == GUEST_USERNAME).first()
+        if user is None:
+            raise
+    log_user_activity(db, user.id, "guest_account_created")
+    return user
+
+
+async def get_current_user_or_guest(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> User:
+    """Like ``get_current_user_from_cookie``, but NEVER returns None.
+
+    If the visitor has no valid session they are transparently logged in
+    as the shared guest user, so pages render immediately instead of
+    bouncing to /login. A fresh JWT cookie is set on the response by the
+    caller (see ``set_guest_cookie``) so the guest session persists.
+    """
+    user = await get_current_user_from_cookie(request, db)
+    if user is not None:
+        return user
+    return get_or_create_guest_user(db)
+
+
+def make_guest_access_token(user: User) -> str:
+    """Create the JWT used for the guest session cookie."""
+    return create_access_token(data={"sub": str(user.id)})
+
+
 # ─── JSON API Schemas ─────────────────────────────────────────────────────────
 
 
